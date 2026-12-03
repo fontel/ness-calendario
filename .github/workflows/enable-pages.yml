@@ -1,0 +1,59 @@
+name: Enable GitHub Pages
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+jobs:
+  enable-classic:
+    runs-on: ubuntu-latest
+    outputs:
+      classic: ${{ steps.enable.outputs.classic }}
+    steps:
+      - id: enable
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set +e
+          echo "Attempting to enable classic Pages from branch main, path /"
+          gh api -X POST "repos/${{ github.repository }}/pages" \
+            -H "Accept: application/vnd.github+json" \
+            -f "source[branch]=main" \
+            -f "source[path]=/" > /tmp/out 2>&1
+          status=$?
+          cat /tmp/out
+          if [ $status -eq 0 ] || grep -q "already exists\|already_exists\|409" /tmp/out; then
+            gh api -X PUT "repos/${{ github.repository }}/pages" \
+              -H "Accept: application/vnd.github+json" \
+              -f "source[branch]=main" \
+              -f "source[path]=/" > /tmp/put 2>&1
+            cat /tmp/put || true
+            echo "classic=yes" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          echo "Classic Pages enable failed; will try Actions deploy"
+          echo "classic=no" >> "$GITHUB_OUTPUT"
+  deploy-actions:
+    needs: enable-classic
+    if: needs.enable-classic.outputs.classic != 'yes'
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Prepare site files
+        run: |
+          mkdir -p site
+          cp index.html hiphop_ness_v2.ics site/
+          cp hiphop_ness.ics site/ 2>/dev/null || true
+          touch site/.nojekyll
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+      - id: deployment
+        uses: actions/deploy-pages@v4
